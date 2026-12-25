@@ -12,10 +12,12 @@
     shuntMin: 0.05, shuntRec: 0,  // fixed shunt, and the part that PEEP can recruit
     preload: 1,                   // how strongly thoracic pressure drops cardiac output
     drive: 14, effort: 6, sed: 0,
+    calm: 0,                      // eases fear for a while after comfort care
     spasm: 0, plug: 0, tension: 0, ptx: false, mainstem: false, prone: false
   };
-  const SETTINGS = { mode: 'VC', vt: 450, rr: 14, pc: 15, ps: 10, peep: 5, fio2: 40, ti: 1, pmax: 40 };
+  const SETTINGS = { vent: 'generic', mode: 'VC', mv: 100, vt: 450, rr: 14, pc: 15, ps: 10, peep: 5, fio2: 40, ti: 1, pmax: 40 };
 
+  const newLife = () => ({ deep: 0, hard: 0, missed: 0 });
   function create(patient, settings, start) {
     const p = Object.assign({}, PATIENT, patient);
     const s = Object.assign({}, SETTINGS, settings);
@@ -28,7 +30,9 @@
       holdI: false, holdE: false, detach: 0,
       plat: null, auto: null,      // last hold readings; null = not measured since the last change
       platTrue: s.peep, autoTrue: 0, mpalv: s.peep, vaAcc: 0, limitHits: 0, lastLimit: -99,
-      paco2: g.paco2, pAO2: g.pao2A, pao2: 90, sao2: 97, spo2: 97, ph: 7.4, rec: s.peep, coF: 1, map: p.map, hr: p.hr, held: 0, done: null
+      paco2: g.paco2, pAO2: g.pao2A, pao2: 90, sao2: 97, spo2: 97, ph: 7.4, rec: s.peep, coF: 1, map: p.map, hr: p.hr, held: 0, done: null,
+      pi: null, capped: false, asv: null,          // what an adaptive mode has chosen
+      dys: 0, tried: false, missed: 0, heard: false, life: newLife()
     };
   }
 
@@ -48,6 +52,33 @@
   const resistance = p => p.R + 32 * p.spasm + 34 * p.plug;
   const deadSpace = p => 2.2 * p.ibw + p.vdAlv;
 
+  /* Adaptive modes. The ventilator picks the pressure itself, breath by breath, to reach a volume.
+     PRVC and VS: up to 3 cmH2O a step, ceiling 5 below the pressure limit (Servo manuals).
+     Hamilton style: ceiling 10 below the limit (Hamilton manuals). ASV also picks rate and volume. */
+  const adaptive = s => s.mode === 'PRVC' || s.mode === 'VS' || s.mode === 'ASV';
+  const ceiling = s => Math.max(3, s.pmax - (s.vent === 'hamilton' ? 10 : 5) - s.peep);
+  // ASV: the rate that costs the least work (Otis), kept inside safe volume and rate limits.
+  function asvPlan(x) {
+    const p = x.p, rc = resistance(p) * compliance(p), mv = 0.1 * p.ibw * (x.s.mv || 100) / 100, vd = 0.0022 * p.ibw, a = 2 * Math.PI ** 2 / 60 * rc;
+    let f = 15;
+    for (let i = 0; i < 30; i++) f = (f + (Math.sqrt(1 + 2 * a * Math.max(0, mv - f * vd) / vd) - 1) / a) / 2;
+    f = clamp(f, 5, Math.min(60, 20 / rc));
+    const vt = clamp(mv / f, 0.0044 * p.ibw, 0.010 * p.ibw);
+    f = clamp(mv / vt, 5, Math.min(60, Math.max(5, 20 / rc)));
+    return { f, vt: vt * 1000, ti: Math.min(clamp(rc, 0.7, 2), 30 / f) };
+  }
+  function adapt(x) {
+    const { s, p } = x, lo = s.vent === 'hamilton' ? 5 : 0, hi = Math.max(lo, ceiling(s));
+    if (s.mode === 'ASV') x.asv = asvPlan(x);
+    const want = s.mode === 'ASV' ? x.asv.vt : s.vt;
+    if (x.pi == null) x.pi = clamp(want / 1000 / compliance(p), Math.max(lo, 3), hi);
+    else {
+      const perCm = Math.max(8, x.vti / Math.max(3, x.pi));
+      x.pi = clamp(x.pi + clamp((want - x.vti) / perCm, -3, 3), lo, hi);
+    }
+    x.capped = x.pi >= hi - 0.05 && x.vti < want * 0.9;
+  }
+
   function startBreath(x, spont, backup) {
     const T = x.t;
     // close the books on the previous breath
@@ -60,6 +91,7 @@
     x.rr = n > 1 ? 60 * (n - 1) / (T - x.starts[0]) : 0;
     x.phase = 'I'; x.tp = 0; x.sinceStart = 0; x.sinceBreath = 0; x.peakFlow = 0;
     x.vStart = x.V; x.spont = spont; x.backup = !!backup;
+    if (adaptive(x.s)) { adapt(x); if (backup) x.pi = Math.min(Math.max(x.pi, 10), ceiling(x.s)); } else { x.pi = null; x.capped = false; }
   }
   function endInsp(x, C) {
     x.vEnd = x.V; x.vti = (x.V - x.vStart) * 1000; x.platTrue = x.V / C;
@@ -76,8 +108,9 @@
     const push = clamp(1 + (7.4 - x.ph) * 3 + Math.max(0, 90 - x.spo2) * 0.02, 0.35, 2);
     const awake = 1 - p.sed;
     const amp = p.effort * awake * clamp(push, 0.6, 1.5), per = 60 / Math.max(4, p.drive * push);
-    if (x.sincePt >= per) x.sincePt = 0;
     const tn = Math.min(0.9, per * 0.4);
+    if (x.tried && x.sincePt >= tn) { if (x.phase === 'E' && x.sinceStart > tn && !x.warm) x.missed++, life(x).missed++; x.tried = false; }
+    if (x.sincePt >= per) { x.sincePt = 0; x.tried = amp > 1 && x.phase === 'E' && !x.detach; }
     x.pmus = amp > 1 && x.sincePt < tn ? amp * Math.sin(Math.PI * x.sincePt / tn) : 0;
 
     // --- the ventilator
@@ -87,18 +120,19 @@
       x.paw = 0; x.flow = -palv / R;
       if (x.detach <= 0) { x.detach = 0; startBreath(x, false); }
     } else if (x.phase === 'I') {
-      const psv = s.mode === 'PS' && !x.backup;
+      const psv = !x.backup && (s.mode === 'PS' || s.mode === 'VS' || (s.mode === 'ASV' && x.spont));
+      const ti = s.mode === 'ASV' && x.asv ? x.asv.ti : s.ti;
       if (s.mode === 'VC') {
         x.flow = s.vt / 1000 / s.ti; x.paw = palv + R * x.flow;
       } else {
-        const above = psv ? s.ps : x.backup ? 15 : s.pc;
+        const above = adaptive(s) ? x.pi ?? 10 : psv ? s.ps : x.backup ? 15 : s.pc;
         x.paw = s.peep + above * Math.min(1, x.tp / 0.12);
         x.flow = Math.max(0, (x.paw - palv) / R);
       }
       x.peakFlow = Math.max(x.peakFlow, x.flow);
       x.pipNow = Math.max(x.pipNow, x.paw);
       if (x.paw > s.pmax) { x.limitHits++; x.lastLimit = x.t; x.paw = s.pmax; endInsp(x, C); }
-      else if (psv ? (x.tp > 0.25 && x.flow < 0.25 * x.peakFlow) || x.tp > 2 : x.tp >= s.ti) endInsp(x, C);
+      else if (psv ? (x.tp > 0.25 && x.flow < 0.25 * x.peakFlow) || x.tp > 2 : x.tp >= ti) endInsp(x, C);
     } else if (x.phase === 'HI') {
       x.flow = 0; x.paw = palv;
       if (x.tp > HOLD) { x.plat = x.V / C; x.phase = 'E'; x.tp = 0; }
@@ -108,16 +142,45 @@
     } else {
       x.flow = (s.peep - palv) / R; x.paw = s.peep - Math.min(0, x.flow) * 1.5;
       const ready = x.tp > 0.25;
-      const due = s.mode === 'PS' ? x.sinceBreath > 12 : x.sinceStart >= Math.max(60 / s.rr, s.ti + 0.25);
+      // Support modes wait for the patient. After 12 s of nothing, backup breaths run at the set rate.
+      const waits = s.mode === 'PS' || s.mode === 'VS';
+      const due = waits && !x.backup ? x.sinceBreath > 12 : s.mode === 'ASV' ? x.sinceStart >= 60 / (x.asv ? x.asv.f : 15) : x.sinceStart >= Math.max(60 / s.rr, s.ti + 0.25);
       const trig = ready && x.pmus > 0 && x.flow > 0.033;      // 2 L/min flow trigger
       if (x.holdE && ready && (due || trig)) { x.holdE = false; x.phase = 'HE'; x.tp = 0; }
       else if (trig) startBreath(x, true);
-      else if (ready && due) startBreath(x, false, s.mode === 'PS');
+      else if (ready && due) startBreath(x, false, waits);
     }
     x.V = Math.max(0, x.V + x.flow * dt);
     if (x.sinceBreath > 15) x.rr = 0;
     x.mpalv = approach(x.mpalv, x.V / C, 3, dt);
     if (!x.warm) body(x, dt);
+  }
+
+  const life = x => x.life || (x.life = newLife());
+  const canTell = x => x.p.sed < 0.5 && !x.code;
+  /* Breathlessness, 0 to 10, as this patient would score it. A teaching model: the weights are
+     invented, the ingredients are not. Air hunger rises with CO2, acid and low oxygen, with work the
+     ventilator does not share, with a flow too slow for the pull, and with small breaths. */
+  function hunger(x) {
+    const { p, s } = x, push = clamp(1 + (7.4 - x.ph) * 3 + Math.max(0, 90 - x.spo2) * 0.02, 0.35, 2);
+    const amp = p.effort * clamp(push, 0.6, 1.5), flow = s.vt / 1000 / s.ti;
+    const part = {
+      fear: 2.2 * (1 - (p.calm || 0)),
+      drive: Math.max(0, push - 1.02) * 7,
+      work: s.mode === 'VC' ? 0 : clamp((amp * 1.15 - support(x)) * 0.5, 0, 4),
+      flow: s.mode === 'VC' ? clamp((0.75 - flow) * 9, 0, 4) * clamp(amp / 8, 0, 1.3) : 0,
+      small: Math.max(0, 6 - x.vte / p.ibw) * 0.9,
+      trap: Math.max(0, x.autoTrue - 3) * 0.4,
+      block: 3 * p.spasm + 3 * p.plug + 4 * p.tension + (p.mainstem ? 1.5 : 0)
+    };
+    return part;
+  }
+  const support = x => adaptive(x.s) ? x.pi ?? 10 : x.s.mode === 'PC' ? x.s.pc : x.s.ps;
+  function feel(x, dt) {
+    const p = x.p, sum = Object.values(hunger(x)).reduce((a, b) => a + b, 0), L = life(x);
+    x.dys = approach(x.dys || 0, clamp(sum, 0, 10), 4, dt);
+    p.calm = Math.max(0, (p.calm || 0) - dt / 150);
+    if (p.sed >= 0.5) L.deep += dt; else if (x.dys >= 4) L.hard += dt;
   }
 
   // Slow chemistry and circulation. Deliberately sped up so a change shows within a minute.
@@ -155,11 +218,15 @@
       + Math.max(0, x.platTrue - s.peep - 19) * 0.09;       // driving pressure
     x.hp = clamp(x.hp - Math.min(harm, 2.2) * dt, 0, 100);
     if (x.hp <= 0) x.code = true;
+    feel(x, dt);
   }
 
   // A new setting or treatment makes old hold readings out of date.
   const stale = x => { x.plat = null; x.auto = null; };
-  function set(x, key, value) { x.s[key] = value; stale(x); }
+  function set(x, key, value) {
+    if (key === 'mode' && value !== x.s.mode) { x.pi = null; x.capped = false; x.backup = false; }
+    x.s[key] = value; stale(x);
+  }
 
   // Bedside actions. Each returns what happened, in words.
   const ACTIONS = {
@@ -196,6 +263,19 @@
       return x.p.shuntRec > 0.15 ? 'Turned face down. The back of the lungs opens up.' : 'Turned face down. Little to recruit in these lungs.';
     }
   };
+  const WISH = {
+    fear: '“I’m scared. What is happening?”', drive: '“I can’t get enough air.”', work: '“I’m doing all the work.”', flow: '“The air comes too slowly.”',
+    small: '“The breaths are too small.”', trap: '“I can’t breathe out.”', block: '“Something is stuck.”'
+  };
+  ACTIONS.ask = x => {
+    if (!canTell(x)) return 'No answer. The sedation is too deep, so nobody knows how this feels. A calm face is not proof of comfort.';
+    x.heard = true; const part = hunger(x), top = Object.keys(part).sort((a, b) => part[b] - part[a])[0], n = Math.round(x.dys);
+    return n + ' out of 10 on the letter board. ' + (n <= 2 ? '“Better. Thank you for asking.”' : WISH[top]);
+  };
+  ACTIONS.comfort = x => {
+    x.p.calm = 1;
+    return canTell(x) ? 'You explain each sound, sit them up, wet their mouth, and bring family to the bedside. The shoulders drop.' : 'You explain what is happening, wet their mouth, and bring family to the bedside. They may hear more than they can show.';
+  };
   const act = (x, name) => ACTIONS[name](x);
 
   const minuteVent = x => x.vte / 1000 * x.rr;
@@ -212,6 +292,6 @@
     return 'Both sides: clear and equal.';
   }
 
-  root.Vent = { DT, PATIENT, SETTINGS, create, step, set, act, listen, sat, phOf, compliance, resistance, minuteVent, rsbi, etco2, clamp };
+  root.Vent = { DT, PATIENT, SETTINGS, create, step, set, act, listen, sat, phOf, compliance, resistance, minuteVent, rsbi, etco2, clamp, adaptive, support, canTell, asvPlan };
   if (typeof module !== 'undefined') module.exports = root.Vent;
 })(globalThis);

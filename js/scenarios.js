@@ -1,6 +1,6 @@
 /* Scenario data and goal checks. No DOM. Add a scenario by adding an object to LIST. */
 (function (root) {
-  const V = root.Vent || require('./physiology.js');
+  const V = root.Vent || require('./physiology.js'), VENTS = root.Vents || require('./vents.js');
   const f0 = v => Math.round(v), f2 = v => v.toFixed(2);
 
   // Each metric: label, unit, how to read it, how to print it.
@@ -10,8 +10,9 @@
     map: { name: 'MAP', unit: ' mmHg', get: x => x.map, fmt: f0 },
     fio2: { name: 'FiO₂', unit: '%', get: x => x.s.fio2, fmt: f0 },
     peep: { name: 'PEEP', unit: '', get: x => x.s.peep, fmt: f0 },
-    ps: { name: 'Pressure support', unit: '', get: x => x.s.ps, fmt: f0 },
+    ps: { name: 'Pressure support', unit: '', get: V.support, fmt: f0 },
     pip: { name: 'Peak pressure', unit: '', get: x => x.pip, fmt: f0 },
+    comfort: { name: 'Breathlessness', unit: ' of 10', get: x => x.dys, fmt: f0 },
     vtkg: { name: 'Tidal volume', unit: ' mL/kg', get: x => x.vte / x.p.ibw, fmt: v => v.toFixed(1), slack: 0.05 },
     rsbi: { name: 'RR ÷ Vt (RSBI)', unit: '', get: V.rsbi, fmt: f0 },
     plat: { name: 'Plateau', unit: '', get: x => x.platTrue, read: x => x.plat, hold: 'Insp hold', fmt: f0 },
@@ -20,6 +21,8 @@
   const goalText = g => {
     if (g.k === 'fixed') return 'Find and fix the cause';
     if (g.k === 'psv') return 'On pressure support, breathing alone';
+    if (g.k === 'awake') return 'Awake enough to talk to you';
+    if (g.k === 'asked') return 'Asked how breathing feels';
     const m = METRICS[g.k], u = m.unit || '';
     return m.name + ' ' + (g.lo != null && g.hi != null ? g.lo + ' to ' + g.hi : g.lo != null ? '≥ ' + g.lo : '≤ ' + g.hi) + u;
   };
@@ -29,7 +32,10 @@
       const p = x.p, clear = !p.ptx && !p.tension && !p.plug && !p.mainstem && p.spasm < 0.55;
       return { ok: !!x.evDone && clear, now: x.evDone && clear ? 'done' : 'not yet' };
     }
-    if (g.k === 'psv') { const ok = x.s.mode === 'PS' && x.spont && x.rr > 0; return { ok, now: ok ? 'yes' : 'no' }; }
+    if (g.k === 'psv') { const ok = ['PS', 'VS', 'ASV'].includes(x.s.mode) && x.spont && x.rr > 0; return { ok, now: ok ? 'yes' : 'no' }; }
+    if (g.k === 'awake') { const ok = x.p.sed < 0.35; return { ok, now: ok ? 'yes' : 'no' }; }
+    if (g.k === 'asked') return { ok: !!x.heard, now: x.heard ? 'yes' : 'not yet' };
+    if (g.k === 'comfort' && !V.canTell(x)) return { ok: false, now: 'cannot say' };
     const m = METRICS[g.k], e = m.slack || 0;
     const inside = v => (g.lo == null || v >= g.lo - e) && (g.hi == null || v <= g.hi + e);
     if (m.read) {
@@ -103,6 +109,27 @@
       hint: 'Lighten sedation until the eyes open, switch the mode to pressure support, and bring support down to 8 or less. When every goal is lit, press Extubate.',
       why: 'A breathing trial tests the patient, not the ventilator: awake, low support, low oxygen. A rate-to-volume ratio (RSBI) of 105 or less during the trial suggests a good chance of staying off.' },
 
+    { id: 'heard', name: 'Awake and heard', tag: 'Comfort first', who: 'Noor, 61', look: { skin: 1, hair: '#3a2a22', style: 'bun' },
+      story: 'Day three with pneumonia. Noor pulled at the tube last night, so sedation went up. The lungs could do with less help than this. Nobody has asked Noor anything since.',
+      patient: { ibw: 60, C: 0.052, R: 10, sed: 0.95, drive: 18, effort: 9, shuntMin: 0.09, vco2: 190, vo2: 220, hr: 92 }, settings: { vt: 360, rr: 16, ti: 1.2, fio2: 40, ps: 6, pc: 8 }, start: { paco2: 42 },
+      goals: [{ k: 'awake' }, { k: 'asked' }, { k: 'comfort', hi: 3 }, { k: 'spo2', lo: 92 }, { k: 'vtkg', lo: 5, hi: 9 }],
+      hint: 'Lighten sedation, then ask. The answer tells you what to fix: a flow that is too slow, too little help, or fear. Change the ventilator to suit the patient, not the other way round.',
+      why: 'Fighting the ventilator is often a message. Here the breath came in too slowly for someone who wanted more. Matching the machine to the patient, and explaining what was going on, did what more sedation could only hide.' },
+
+    { id: 'pull', name: 'The harder you pull', tag: 'Servo style, PRVC', who: 'Lucan, 39', look: { skin: 0, hair: '#7a3b2a', style: 'beard' }, vent: 'servo',
+      story: 'Awake with a kidney infection and acid blood, and working hard for every breath. The screen looks perfect: volume on target, low pressure. Lucan does not look perfect.',
+      patient: { ibw: 72, C: 0.055, R: 9, sed: 0.1, drive: 20, effort: 11, hco3: 18, vco2: 235, vo2: 270, hr: 108 }, settings: { mode: 'PRVC', vt: 400, rr: 14, ps: 5, pc: 6, fio2: 35, ti: 0.9 }, start: { paco2: 36 },
+      goals: [{ k: 'asked' }, { k: 'awake' }, { k: 'comfort', hi: 3 }, { k: 'vtkg', hi: 10 }, { k: 'ph', lo: 7.3 }],
+      hint: 'PRVC only checks the volume. When the patient pulls hard, the volume is easy to reach, so the ventilator helps less. Watch the pressure it chose. Give a fixed support instead, or raise the target volume.',
+      why: 'PRVC cannot tell a strong patient from a stretchy lung. It saw full breaths and took its help away, so the patient did the work. A fixed pressure support kept helping. The numbers looked good the whole time, which is why you ask.' },
+
+    { id: 'asv', name: 'The machine decides', tag: 'Hamilton style, ASV', who: 'Sunniva, 53', look: { skin: 0, hair: '#c98f3c', style: 'long' }, vent: 'hamilton',
+      story: 'On ASV, the ventilator picks the rate, the volume and the pressure. You pick one thing: how much breathing per minute. It is set at 100%, but Sunniva has a fever and makes far more carbon dioxide than usual.',
+      patient: { ibw: 62, C: 0.048, R: 10, sed: 0.9, drive: 16, effort: 8, vco2: 290, vo2: 330, vdAlv: 60, hr: 112, shuntMin: 0.09 }, settings: { mode: 'ASV', mv: 100, fio2: 45, peep: 6, pmax: 40, ps: 12, vt: 400, rr: 18 }, start: { paco2: 62, pao2A: 230 },
+      goals: [{ k: 'ph', lo: 7.35, hi: 7.52 }, { k: 'spo2', lo: 92 }, { k: 'plat', hi: 30 }, { k: 'awake' }, { k: 'comfort', hi: 3 }],
+      hint: 'Raise % minute volume in steps of 10 to 20 until the CO₂ comes down. Then lighten sedation. ASV gives timed breaths to a sleeping patient and supports their own breaths once they wake.',
+      why: 'ASV balances rate against volume, but it cannot know the CO₂ is high. 100% is a standard amount for an adult of that weight, and fever needs more. Automation did the fine tuning. A person still had to choose the goal.' },
+
     { id: 'mystery', name: 'Mystery alarm', tag: 'Different every time', who: 'Room 9', look: { skin: 1, hair: '#33404f', style: 'short' }, mystery: true,
       story: 'No history, no handover. All was calm, and now it is not. Work through DOPE: tube Displaced, Obstructed, Pneumothorax, Equipment. Then treat what you find.',
       patient: { ibw: 68, C: 0.05, R: 10, sed: 0.92, shuntMin: 0.08 }, settings: { vt: 440, rr: 15, fio2: 40, pmax: 50 },
@@ -120,8 +147,9 @@
       patient: { ibw: 70, sed: 0.6 }, settings: {}, goals: [], hint: 'Try raising resistance, then compare peak with plateau. Then lower compliance and compare again.', why: '' }
   ];
 
-  function build(sc, rand) {
+  function build(sc, rand, vent) {
     const x = V.create(sc.patient, sc.settings, sc.start);
+    VENTS.fit(x, sc.vent || vent || 'generic');
     const ev = sc.mystery ? { at: 6, cause: Math.floor((rand || Math.random)() * sc.causes.length) } : sc.event;
     x.ev = ev ? { at: ev.at, cause: ev.cause == null ? null : ev.cause, set: ev.cause == null ? ev.set : sc.causes[ev.cause].set } : null;
     x.evDone = false; x.held = 0; x.done = null; x.scenario = sc.id;

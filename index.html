@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Vent Quest</title>
-<meta name="claude:search" content="An 8-bit ventilator simulator game for respiratory therapy practice. The player sets a mechanical ventilator for a pixel-art ICU patient, watches live pressure, flow and volume waveforms, and treats cases such as ARDS, asthma, tension pneumothorax and weaning. Each case compares current evidence with the likely RRT board exam answer and has an evidence lookup agent. Looks like a retro game console on teal.">
+<meta name="claude:search" content="An 8-bit ventilator simulator game. The player runs a generic, Servo-style or Hamilton-style ventilator (PRVC, Volume Support, ASV) for a pixel-art ICU patient, watches live waveforms, and treats cases such as ARDS, asthma and weaning. It tracks breathlessness and sedation, and lets you ask the patient. Each case sets out what clinicians are taught, why, current evidence, quality of life and a question to raise, with an evidence lookup agent. Looks like a retro game console on teal.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@500;700&family=VT323&family=Atkinson+Hyperlegible:wght@400;700&display=swap" rel="stylesheet">
@@ -31,11 +31,14 @@
       </div>
       <dl class="vitals" id="vitals"></dl>
     </section>
-    <section class="screen" aria-label="Ventilator screen">
+    <section class="screen" id="vscreen" data-vent="generic" aria-label="Ventilator screen">
       <p id="alarm" class="alarm" role="status"></p>
+      <p id="vname" class="vname"></p>
+      <div class="traces">
       <figure><figcaption>Pressure <small>cmH₂O</small><b id="s0"></b></figcaption><canvas id="w0"></canvas></figure>
       <figure><figcaption>Flow <small>L/min</small><b id="s1"></b></figcaption><canvas id="w1"></canvas></figure>
       <figure><figcaption>Volume <small>mL</small><b id="s2"></b></figcaption><canvas id="w2"></canvas></figure>
+      </div>
       <dl class="nums" id="nums"></dl>
     </section>
 
@@ -51,7 +54,10 @@
     </section>
     <section class="panel">
       <h2>Ventilator</h2>
+      <div class="vents" id="vents" role="group" aria-label="Ventilator style"></div>
+      <h3>Mode</h3>
       <div class="modes" id="modes" role="group" aria-label="Mode"></div>
+      <p id="mnote" class="mnote"></p>
       <div id="knobs"></div>
       <div class="two"><button id="ihold" type="button">Insp hold<small>measures plateau</small></button><button id="ehold" type="button">Exp hold<small>measures auto-PEEP</small></button></div>
     </section>
@@ -64,35 +70,39 @@
 </main>
 
 <section class="band evidence" id="evidence">
-  <h2>Exam answer or best evidence?</h2>
+  <h2>Know the other side. Make your case.</h2>
   <div id="ev"></div>
   <div class="agent">
     <h3>Evidence agent</h3>
-    <p id="agentnote">Searches the web for the newest guidance on this case, then tells you what the RRT exam would likely accept. The game pauses while it works.</p>
+    <p id="agentnote">Searches the web for the newest guidance, then sets out what clinicians are taught, why they believe it, and what it means for the patient’s quality of life. The game pauses while it works.</p>
     <form id="ask">
       <label for="question">Ask your own question, or leave blank for this case</label>
-      <div class="askrow"><input id="question" maxlength="400" autocomplete="off" placeholder="Should I use a T-piece or pressure support?"><button id="go" type="submit" disabled>Look up latest</button><button id="stop" type="button" hidden>Stop</button></div>
+      <div class="askrow"><input id="question" maxlength="400" autocomplete="off" placeholder="Is it safe to keep someone awake on a ventilator?"><button id="go" type="submit" disabled>Look up latest</button><button id="stop" type="button" hidden>Stop</button></div>
     </form>
     <div id="answer" aria-live="polite"></div>
     <p><a id="pubmed" target="_blank" rel="noopener">Search PubMed yourself</a></p>
   </div>
-  <p class="fine">Written answers checked <span id="checked"></span> against PubMed abstracts and public review guides, not full papers. The NBRC does not publish answer keys, so exam answers are what review guides teach. From January 2027 one Respiratory Therapy Examination replaces the TMC and, after a changeover year, the CSE. Check nbrc.org for your exam.</p>
+  <div class="talk" id="talk"><h3>When it is about the whole plan</h3></div>
+  <p class="fine">Written answers checked <span id="checked"></span> against PubMed abstracts and public review guides, not full papers. “What they were taught” is what US respiratory therapy exam guides teach. The reasons and questions are our own wording. People at your hospital may think differently, so ask them. This is general information, not advice about a real patient.</p>
 </section>
 
 <section class="band guide">
   <h2>Reading the ventilator</h2>
   <div class="cols">
+    <div><h3>Breathlessness</h3><p>A normal CO₂ and good oxygen do not prove comfort. Air hunger also comes from small breaths, slow flow, too little help, or fear. The only way to know is to ask, and a deeply sedated patient cannot answer.</p></div>
+    <div><h3>When the machine chooses</h3><p>PRVC, Volume Support and ASV pick their own pressure to reach a volume. A blocked tube then shows as a shrinking breath or a climbing pressure, not always a peak pressure alarm. A hard-working patient gets less help.</p></div>
     <div><h3>Peak and plateau</h3><p>Peak pressure pushes gas through the tube and into the lung. Plateau is the lung alone, measured with no flow. Both high: stiff lung, one lung, or air around it. Peak high alone: airway trouble.</p></div>
     <div><h3>Flow that never gets to zero</h3><p>If the flow trace has not come back to the middle line when the next breath starts, gas is trapped. Press Exp hold to see how much. Slow the rate or shorten the breath in.</p></div>
     <div><h3>Oxygen or carbon dioxide</h3><p>FiO₂ and PEEP fix oxygen. Tidal volume and rate fix CO₂ and pH. Work out which problem you have before you turn a dial.</p></div>
     <div><h3>DOPE</h3><p>For a sudden change: tube Displaced, tube Obstructed, Pneumothorax, Equipment. Listen to both sides before anything else.</p></div>
   </div>
-  <p class="fine">Vent Quest is a teaching game. Patients are invented, the lung is one simple balloon, and blood gases change many times faster than in life. Do not use it to care for a real person.</p>
+  <p class="fine">Vent Quest is a teaching game. Patients are invented, the lung is one simple balloon, and blood gases change many times faster than in life. The breathlessness score is an invented estimate. The Servo and Hamilton styles are simplified teaching versions and are not made or approved by Getinge or Hamilton Medical. Do not use it to care for a real person.</p>
 </section>
 
 <dialog id="dlg"><div id="dlgbody"></div></dialog>
 
 <script src="js/physiology.js"></script>
+<script src="js/vents.js"></script>
 <script src="js/scenarios.js"></script>
 <script src="js/evidence.js"></script>
 <script src="js/scene.js"></script>

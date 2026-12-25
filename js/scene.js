@@ -70,7 +70,7 @@
       const blink = !still && now % 4 < .12;
       if (awake && !blink) { [107, 118].forEach(a => { r('#fff', a, 54, 4, 4); r('#231a2e', a + 1 + (still ? 0 : Math.floor(now / 2) % 2), 55, 2, 3); }); }
       else { r('#231a2e', 107, 56, 4, 1); r('#231a2e', 118, 56, 4, 1); }
-      const worry = x.hp < 50 || x.spo2 < 88 ? 1 : 0;
+      const worry = x.hp < 50 || x.spo2 < 88 || awake && x.dys >= 4 ? 1 : 0;
       r(hair, 107, 51 + worry, 2, 1); r(hair, 109, 51, 2, 1); r(hair, 118, 51, 2, 1); r(hair, 120, 51 + worry, 2, 1);
       r(shade, 113, 58, 2, 3); r(lip, 109, 63, 10, 3);
       if (x.done !== 'won' || !o.tubeOut) { r('#fff', 104, 61, 20, 1); r('#fff', 111, 62, 6, 5); }
@@ -78,16 +78,35 @@
       if (x.done === 'won') { r('#231a2e', 109, 64, 10, 1); r('#231a2e', 108, 63, 1, 1); r('#231a2e', 119, 63, 1, 1); }
     }
 
-    // ventilator
-    r('#4b4166', 172, 104, 40, 4); r('#231a2e', 173, 108, 5, 4); r('#231a2e', 206, 108, 5, 4); r('#a59bb8', 188, 86, 8, 18);
+    // ventilator: a generic box, a Servo-like flat screen on a pole, or a Hamilton-like tower with a lung picture
+    const lamp = o.alarm && (still || now % .6 < .3) ? '#ff4f5e' : '#5be38b', kind = x.s.vent;
+    const wheels = () => { r('#4b4166', 172, 104, 40, 4); r('#231a2e', 173, 108, 5, 4); r('#231a2e', 206, 108, 5, 4); };
+    const sweep = (col, a, b, n, h) => { for (let i = 0; i < n; i++) r(col, a + i, b - lim(o.trace ? o.trace(i / n) : 0, 0, 1) * h, 1, 1); };
+    if (kind === 'servo') {
+      wheels(); r('#a7b2c0', 190, 62, 5, 42);
+      r('#3c4656', 164, 26, 54, 36); r('#5a6678', 164, 26, 54, 2); r('#0d1626', 167, 30, 48, 28); r('#24507a', 167, 30, 48, 4);
+      sweep('#ffe04a', 168, 43, 34, 8); sweep('#4fe07c', 168, 50, 34, 5); sweep('#66c6ff', 168, 57, 34, 5);
+      ['#ffe04a', '#4fe07c', '#66c6ff', '#fff'].forEach((f, i) => { r('#1b2a44', 204, 35 + i * 6, 10, 5); r(f, 206, 36 + i * 6, 6, 3); });
+      r(lamp, 184, 23, 14, 3); r('#dfe5ec', 170, 68, 44, 24); r('#f7fafc', 170, 68, 44, 2); r('#aab4c1', 170, 89, 44, 3); r('#24507a', 174, 73, 22, 3); r('#7c8796', 200, 73, 10, 12);
+    } else if (kind === 'hamilton') {
+      wheels(); r('#9aa3af', 188, 88, 8, 16);
+      r('#f4f6f8', 166, 28, 52, 42); r('#fff', 166, 28, 52, 2); r('#c4cbd4', 166, 68, 52, 2); r('#15202e', 169, 32, 46, 30); r(lamp, 182, 25, 20, 3);
+      sweep('#ffe04a', 184, 43, 29, 9); sweep('#ff8ad0', 184, 59, 29, 7); r('#33475e', 184, 47, 29, 1);
+      // the lung picture swells with each breath, and turns pink when airflow is hard
+      const u = lim((x.V - base) / .6, 0, 1) * 3, lc = p.spasm > .3 || p.plug > .2 ? '#ff9a7a' : '#7fd4f2';
+      r('#dfe7ef', 176, 34, 1, 7); r(lc, 172 - u / 2, 42 - u, 4, 12 + u * 2); r(lc, 177, 42 - u, 4 + u / 2, 12 + u * 2); r('#dfe7ef', 174, 41, 5, 1);
+      r('#e63950', 171, 65, 20, 2); r('#4b5563', 204, 63, 7, 5); r('#e6eaef', 168, 70, 48, 18); r('#c4cbd4', 168, 86, 48, 3); [172, 182, 192].forEach(a => r('#8a94a3', a, 75, 7, 7)); r('#e63950', 204, 75, 8, 7);
+    } else {
+    wheels(); r('#a59bb8', 188, 86, 8, 18);
     r('#e8e0d0', 168, 36, 48, 52); r('#fff8ea', 168, 36, 48, 2); r('#bdb39c', 168, 84, 48, 4); r('#bdb39c', 213, 38, 3, 48);
     r('#17122b', 172, 40, 39, 24);
     for (let i = 0; i < 37; i++) { const v = o.trace ? o.trace(i / 37) : 0; r('#ffd84a', 173 + i, 61 - lim(v, 0, 1) * 18, 1, 1); }
-    r(o.alarm && (still || now % .6 < .3) ? '#ff4f5e' : '#5be38b', 188, 31, 10, 5); r('#4b4166', 187, 35, 12, 1);
+    r(lamp, 188, 31, 10, 5); r('#4b4166', 187, 35, 12, 1);
     [174, 184, 194].forEach((a, i) => { r('#4b4166', a, 68, 7, 7); r('#ff4f5e', a + 3, 68 + i % 2, 1, 3); });
     r('#4b4166', 204, 68, 6, 3); r('#4b4166', 204, 73, 6, 3);
     // bellows
     const b = lim(x.V / .9, 0, 1) * 6; r('#4fb7b0', 174, 78, 20, 6); r('#8ff0e3', 174, 78, 20 - b * 2.5, 6);
+    }
 
     // hoses
     const off = x.detach > 0 || o.tubeOut && x.done === 'won';
