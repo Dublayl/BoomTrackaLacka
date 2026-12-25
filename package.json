@@ -1,0 +1,7 @@
+{
+  "name": "vent-quest",
+  "version": "1.0.0",
+  "private": true,
+  "description": "8-bit ventilator simulator",
+  "scripts": { "test": "node --test test/sim.test.js", "start": "python3 -m http.server 8000" }
+}

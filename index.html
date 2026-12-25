@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Vent Quest</title>
+<meta name="claude:search" content="An 8-bit ventilator simulator game for respiratory therapy practice. The player sets a mechanical ventilator for a pixel-art ICU patient, watches live pressure, flow and volume waveforms, and treats cases such as ARDS, asthma, tension pneumothorax and weaning. Each case compares current evidence with the likely RRT board exam answer and has an evidence lookup agent. Looks like a retro game console on teal.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@500;700&family=VT323&family=Atkinson+Hyperlegible:wght@400;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="band top">
+  <h1>Vent Quest</h1>
+  <div class="tools">
+    <button id="pause" type="button">Pause</button>
+    <button id="speed" type="button">Speed 1×</button>
+    <button id="sound" type="button" aria-pressed="false">Sound off</button>
+    <button id="restart" type="button">Restart case</button>
+  </div>
+</header>
+<nav class="carts scroll" id="carts" aria-label="Cases"></nav>
+
+<main class="band">
+  <div class="console">
+    <section class="bed" aria-label="Patient">
+      <div class="stage">
+        <canvas id="scene" width="224" height="126" role="img" aria-label="Pixel art patient in an ICU bed, connected to a ventilator"></canvas>
+        <div class="hearts" id="hearts" role="img"></div>
+        <button id="start" class="start" type="button">Press start</button>
+      </div>
+      <dl class="vitals" id="vitals"></dl>
+    </section>
+    <section class="screen" aria-label="Ventilator screen">
+      <p id="alarm" class="alarm" role="status"></p>
+      <figure><figcaption>Pressure <small>cmH₂O</small><b id="s0"></b></figcaption><canvas id="w0"></canvas></figure>
+      <figure><figcaption>Flow <small>L/min</small><b id="s1"></b></figcaption><canvas id="w1"></canvas></figure>
+      <figure><figcaption>Volume <small>mL</small><b id="s2"></b></figcaption><canvas id="w2"></canvas></figure>
+      <dl class="nums" id="nums"></dl>
+    </section>
+
+    <section class="panel case">
+      <h2 id="cname"></h2>
+      <p class="who" id="who"></p>
+      <p id="story"></p>
+      <ul id="goals"></ul>
+      <div class="hold" id="holdbox"><i id="holdbar"></i><span id="holdtext"></span></div>
+      <button id="hint" type="button">Show a hint</button>
+      <p id="hinttext" hidden></p>
+      <div id="lab" hidden></div>
+    </section>
+    <section class="panel">
+      <h2>Ventilator</h2>
+      <div class="modes" id="modes" role="group" aria-label="Mode"></div>
+      <div id="knobs"></div>
+      <div class="two"><button id="ihold" type="button">Insp hold<small>measures plateau</small></button><button id="ehold" type="button">Exp hold<small>measures auto-PEEP</small></button></div>
+    </section>
+    <section class="panel">
+      <h2>Bedside</h2>
+      <p id="log" class="log" role="status"></p>
+      <div class="acts" id="acts"></div>
+    </section>
+  </div>
+</main>
+
+<section class="band evidence" id="evidence">
+  <h2>Exam answer or best evidence?</h2>
+  <div id="ev"></div>
+  <div class="agent">
+    <h3>Evidence agent</h3>
+    <p id="agentnote">Searches the web for the newest guidance on this case, then tells you what the RRT exam would likely accept. The game pauses while it works.</p>
+    <form id="ask">
+      <label for="question">Ask your own question, or leave blank for this case</label>
+      <div class="askrow"><input id="question" maxlength="400" autocomplete="off" placeholder="Should I use a T-piece or pressure support?"><button id="go" type="submit" disabled>Look up latest</button><button id="stop" type="button" hidden>Stop</button></div>
+    </form>
+    <div id="answer" aria-live="polite"></div>
+    <p><a id="pubmed" target="_blank" rel="noopener">Search PubMed yourself</a></p>
+  </div>
+  <p class="fine">Written answers checked <span id="checked"></span> against PubMed abstracts and public review guides, not full papers. The NBRC does not publish answer keys, so exam answers are what review guides teach. From January 2027 one Respiratory Therapy Examination replaces the TMC and, after a changeover year, the CSE. Check nbrc.org for your exam.</p>
+</section>
+
+<section class="band guide">
+  <h2>Reading the ventilator</h2>
+  <div class="cols">
+    <div><h3>Peak and plateau</h3><p>Peak pressure pushes gas through the tube and into the lung. Plateau is the lung alone, measured with no flow. Both high: stiff lung, one lung, or air around it. Peak high alone: airway trouble.</p></div>
+    <div><h3>Flow that never gets to zero</h3><p>If the flow trace has not come back to the middle line when the next breath starts, gas is trapped. Press Exp hold to see how much. Slow the rate or shorten the breath in.</p></div>
+    <div><h3>Oxygen or carbon dioxide</h3><p>FiO₂ and PEEP fix oxygen. Tidal volume and rate fix CO₂ and pH. Work out which problem you have before you turn a dial.</p></div>
+    <div><h3>DOPE</h3><p>For a sudden change: tube Displaced, tube Obstructed, Pneumothorax, Equipment. Listen to both sides before anything else.</p></div>
+  </div>
+  <p class="fine">Vent Quest is a teaching game. Patients are invented, the lung is one simple balloon, and blood gases change many times faster than in life. Do not use it to care for a real person.</p>
+</section>
+
+<dialog id="dlg"><div id="dlgbody"></div></dialog>
+
+<script src="js/physiology.js"></script>
+<script src="js/scenarios.js"></script>
+<script src="js/evidence.js"></script>
+<script src="js/scene.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
